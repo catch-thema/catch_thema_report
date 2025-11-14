@@ -12,6 +12,7 @@ class BM25Service:
         self.bm25_index: Optional[BM25Okapi] = None
         self.doc_ids: List[str] = []
         self.corpus: List[List[str]] = []
+        self.chunk_metadata: List[Dict[str, Any]] = []  # 메타데이터 저장 (종목명 필터링용)
         
     def build_index(self, chunks: List[Dict[str, Any]]):
         """
@@ -22,6 +23,7 @@ class BM25Service:
         """
         self.corpus = []
         self.doc_ids = []
+        self.chunk_metadata = []  # 초기화
         
         for chunk in chunks:
             content = chunk.get("content", "")
@@ -44,17 +46,25 @@ class BM25Service:
                 doc_id = f"{url}_{chunk_idx}" if url else f"chunk_{len(self.doc_ids)}"
             
             self.doc_ids.append(doc_id)
+            # 메타데이터 저장 (종목명 필터링용)
+            self.chunk_metadata.append(chunk.get("metadata", {}))
         
         if self.corpus:
             self.bm25_index = BM25Okapi(self.corpus)
     
-    def search(self, query: str, top_k: int = 50) -> List[Dict[str, Any]]:
+    def search(
+        self, 
+        query: str, 
+        top_k: int = 50,
+        stock_name: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         """
-        BM25 검색 수행
+        BM25 검색 수행 (종목명 필터 지원)
         
         Args:
             query: 검색 쿼리
             top_k: 반환할 상위 k개 결과
+            stock_name: 종목명 필터 (None이면 필터링 안 함)
             
         Returns:
             검색 결과 리스트 (doc_id, score 포함)
@@ -68,19 +78,36 @@ class BM25Service:
         
         scores = self.bm25_index.get_scores(tokenized_query)
         
-        # 상위 k개 반환
-        top_indices = sorted(
-            range(len(scores)), 
-            key=lambda i: scores[i], 
-            reverse=True
-        )[:top_k]
+        # 종목명 필터링 적용
+        filtered_results = []
+        for i, score in enumerate(scores):
+            if score <= 0:
+                continue
+            
+            # 종목명 필터 체크
+            if stock_name:
+                metadata = self.chunk_metadata[i] if i < len(self.chunk_metadata) else {}
+                chunk_stock_name = metadata.get("stock_name", "")
+                
+                # 종목명이 정확히 일치하거나 포함되어야 함
+                if not chunk_stock_name or stock_name not in chunk_stock_name:
+                    continue  # 종목명이 없거나 일치하지 않으면 제외
+            
+            filtered_results.append({
+                "doc_id": self.doc_ids[i],
+                "score": float(score),
+                "index": i
+            })
+        
+        # 점수 순으로 정렬하고 상위 k개 반환
+        filtered_results.sort(key=lambda x: x["score"], reverse=True)
         
         return [
             {
-                "doc_id": self.doc_ids[i], 
-                "score": float(scores[i])
+                "doc_id": r["doc_id"],
+                "score": r["score"]
             }
-            for i in top_indices if scores[i] > 0
+            for r in filtered_results[:top_k]
         ]
     
     def _tokenize(self, text: str) -> List[str]:

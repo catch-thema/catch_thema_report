@@ -130,3 +130,73 @@ def extract_stock_names(title: str, body: str) -> List[str]:
     except Exception:
         return []
 
+
+def _build_extract_query_info_prompt(question: str) -> str:
+    return f"""
+역할: 주식 분석 시스템의 질문 파서
+목표: 사용자의 질문에서 다음 3가지 정보를 정확히 추출합니다:
+1. stock_name: 종목명 (예: "S-Oil", "삼성전자", "LG화학")
+2. published_at_kst: 발행일시 (ISO 8601 형식, KST 타임존, 예: "2025-10-22T09:28:00+09:00")
+3. movement_type: 주가 변동 타입 ("up" 또는 "down")
+
+입력 질문:
+{question}
+
+지침:
+- 종목명은 정확한 회사명으로 추출 (약칭은 정식명으로 변환)
+- 날짜가 명시되지 않았거나 불명확하면 null 반환
+- 날짜 형식은 반드시 ISO 8601 형식으로 변환 (예: "2025년 10월 22일" -> "2025-10-22T00:00:00+09:00")
+- 상승/하락이 명시되지 않았거나 불명확하면 null 반환
+- movement_type은 "up" (상승) 또는 "down" (하락)만 가능
+- 추출할 수 없는 정보는 null로 설정
+
+출력 형식 (JSON만 출력, 다른 텍스트 없이):
+{{
+  "stock_name": "종목명 또는 null",
+  "published_at_kst": "YYYY-MM-DDTHH:MM:SS+09:00 또는 null",
+  "movement_type": "up 또는 down 또는 null"
+}}
+""".strip()
+
+
+def extract_query_info(question: str) -> Dict[str, Any]:
+    """
+    질문에서 stock_name, published_at_kst, movement_type을 추출합니다.
+    
+    Returns:
+        {
+            "stock_name": str or None,
+            "published_at_kst": str or None,
+            "movement_type": "up" or "down" or None
+        }
+    """
+    prompt = _build_extract_query_info_prompt(question)
+    try:
+        resp = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {"role": "system", "content": "You are a JSON parser. Extract information from the question and return only valid JSON."},
+                {"role": "user", "content": prompt}
+            ],
+            response_format={"type": "json_object"},
+            temperature=0
+        )
+        text = resp.choices[0].message.content.strip()
+        result = json.loads(text)
+        
+        # 검증 및 정규화
+        if result.get("stock_name") == "null" or result.get("stock_name") == "":
+            result["stock_name"] = None
+        if result.get("published_at_kst") == "null" or result.get("published_at_kst") == "":
+            result["published_at_kst"] = None
+        if result.get("movement_type") not in ["up", "down"]:
+            result["movement_type"] = None
+            
+        return result
+    except Exception as e:
+        return {
+            "stock_name": None,
+            "published_at_kst": None,
+            "movement_type": None,
+            "error": str(e)
+        }

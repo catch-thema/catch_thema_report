@@ -12,3 +12,6 @@ class AnalyzeStockMovementRequest(BaseModel):
     date: str
     movement_type: Literal["up", "down"]  # "up" 또는 "down"
 
+
+class ChatQuestionRequest(BaseModel):
+    question: str  # 사용자의 질문
